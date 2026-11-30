@@ -45,12 +45,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
@@ -119,6 +121,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -3869,7 +3872,7 @@ fun CategoryDefRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "${def.keywords.size} keyword · ${def.used} trx",
+                    "${def.keywords.size} keyword",
                     color = GrayText,
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -3929,18 +3932,31 @@ fun CategoryEditDialog(
     var name by remember(original) { mutableStateOf(original?.name ?: "") }
     var icon by remember(original) { mutableStateOf(original?.icon ?: "") }
     var keywords by remember(original) {
-        mutableStateOf(original?.keywords?.joinToString(", ") ?: "")
+        mutableStateOf(original?.keywords ?: emptyList<String>())
     }
+    var kwInput by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmRename by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    fun keywordList(): List<String> =
-        keywords.split(",", "|", "\n")
+    fun addKeywords(raw: String) {
+        raw.split(",", "|", "\n")
             .map { it.trim() }
             .filter { it.isNotBlank() }
-            .distinct()
+            .forEach { kw ->
+                if (keywords.none { it.equals(kw, ignoreCase = true) }) {
+                    keywords = keywords + kw
+                }
+            }
+        kwInput = ""
+        error = null
+    }
+
+    fun removeKeyword(index: Int) {
+        keywords = keywords.filterIndexed { i, _ -> i != index }
+        error = null
+    }
 
     fun doSave(old: String?) {
         saving = true
@@ -3950,7 +3966,7 @@ fun CategoryEditDialog(
                 old,
                 name.trim().uppercase(),
                 icon.trim(),
-                keywordList()
+                keywords
             )
             saving = false
             when {
@@ -3984,29 +4000,14 @@ fun CategoryEditDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(shape = CircleShape, color = DarkBadge) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
-                            Text(
-                                icon.trim().ifBlank {
-                                    name.trim().take(1).uppercase().ifBlank { "?" }
-                                },
-                                fontSize = 20.sp
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = icon,
-                        onValueChange = { if (it.length <= 8) icon = it },
-                        label = { Text("Icon (emoji)", fontSize = 12.sp, color = GrayText) },
-                        singleLine = true,
-                        textStyle = TextStyle(fontSize = 13.sp, color = White),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                OutlinedTextField(
+                    value = icon,
+                    onValueChange = { if (it.length <= 8) icon = it },
+                    label = { Text("Icon (emoji)", fontSize = 12.sp, color = GrayText) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 13.sp, color = White),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -4018,22 +4019,91 @@ fun CategoryEditDialog(
                     textStyle = TextStyle(fontSize = 13.sp, color = White),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = keywords,
-                    onValueChange = {
-                        keywords = it
-                        error = null
-                    },
-                    label = {
-                        Text("Keyword (pisahkan dengan koma)", fontSize = 12.sp, color = GrayText)
-                    },
-                    placeholder = {
-                        Text("gofood, resto, sambal", fontSize = 12.sp, color = GrayText)
-                    },
-                    textStyle = TextStyle(fontSize = 13.sp, color = White),
-                    minLines = 2,
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth()
-                )
+                ) {
+                    Text("Keyword", fontSize = 12.sp, color = GrayText)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = DarkSurface,
+                        border = BorderStroke(1.dp, CardBorder)
+                    ) {
+                        if (keywords.isEmpty()) {
+                            Text(
+                                "Belum ada keyword",
+                                fontSize = 12.sp,
+                                color = GrayText,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 150.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                keywords.forEachIndexed { index, kw ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp)
+                                    ) {
+                                        Text(
+                                            kw,
+                                            fontSize = 13.sp,
+                                            color = White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { removeKeyword(index) },
+                                            modifier = Modifier.size(44.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                contentDescription = "Hapus $kw",
+                                                tint = GrayText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = kwInput,
+                            onValueChange = { kwInput = it },
+                            placeholder = {
+                                Text("tambah keyword", fontSize = 12.sp, color = GrayText)
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 13.sp, color = White),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { addKeywords(kwInput) }),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { addKeywords(kwInput) },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = "Tambah keyword",
+                                tint = GrayText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     "Keyword dipakai untuk kategori otomatis dari email bank.",
                     fontSize = 11.sp,
