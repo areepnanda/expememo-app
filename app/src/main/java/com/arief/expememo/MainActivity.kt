@@ -91,7 +91,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDialog
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberDateRangePickerState
@@ -5144,7 +5143,7 @@ fun EditTxnDialog(
                     enabled = pickerState.selectedDateMillis != null,
                     onClick = {
                         pickerState.selectedDateMillis?.let {
-                            dt = dt.copy(date = it.toLocalDateUtc())
+                            dt = it.toLocalDateUtc().atTime(dt.hour, dt.minute)
                             error = null
                         }
                         showDatePick = false
@@ -5178,12 +5177,15 @@ fun EditTxnDialog(
             initialMinute = dt.minute,
             is24Hour = true
         )
-        TimePickerDialog(
+        AlertDialog(
             onDismissRequest = { showTimePick = false },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        dt = dt.copy(hour = timeState.hour, minute = timeState.minute, second = 0, nano = 0)
+                        dt = dt.withHour(timeState.hour)
+                            .withMinute(timeState.minute)
+                            .withSecond(0)
+                            .withNano(0)
                         error = null
                         showTimePick = false
                     }
@@ -5191,13 +5193,14 @@ fun EditTxnDialog(
             },
             dismissButton = {
                 TextButton(onClick = { showTimePick = false }) { Text("Batal") }
+            },
+            text = {
+                TimePicker(
+                    state = timeState,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        ) {
-            TimePicker(
-                state = timeState,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        )
     }
 }
 
