@@ -90,12 +90,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.rememberDrawerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -4735,8 +4733,7 @@ fun EditTxnDialog(
     onSaved: (Txn) -> Unit
 ) {
     var dt by remember(txn.id) { mutableStateOf(txn.dt) }
-    var showDatePick by remember(txn.id) { mutableStateOf(false) }
-    var showTimePick by remember(txn.id) { mutableStateOf(false) }
+    var showDateTimePick by remember(txn.id) { mutableStateOf(false) }
     var category by remember(txn.id) { mutableStateOf(txn.category) }
     var account by remember(txn.id) { mutableStateOf(txn.account) }
     var type by remember(txn.id) { mutableStateOf(txn.type.ifBlank { "Expense" }) }
@@ -4831,7 +4828,7 @@ fun EditTxnDialog(
                     textStyle = TextStyle(fontSize = 13.sp, color = White),
                     trailingIcon = {
                         IconButton(
-                            onClick = { showDatePick = true },
+                            onClick = { showDateTimePick = true },
                             modifier = Modifier.size(44.dp)
                         ) {
                             Icon(
@@ -5124,7 +5121,7 @@ fun EditTxnDialog(
         }
     )
 
-    if (showDatePick) {
+    if (showDateTimePick) {
         val today = LocalDate.now()
         val minDate = today.minusYears(3)
         val pickerState = rememberDatePickerState(
@@ -5136,69 +5133,78 @@ fun EditTxnDialog(
                     utcTimeMillis >= minDate.toUtcMillis()
             }
         )
-        DatePickerDialog(
-            onDismissRequest = { showDatePick = false },
-            confirmButton = {
-                TextButton(
-                    enabled = pickerState.selectedDateMillis != null,
-                    onClick = {
-                        pickerState.selectedDateMillis?.let {
-                            dt = it.toLocalDateUtc().atTime(dt.hour, dt.minute)
-                            error = null
-                        }
-                        showDatePick = false
-                        showTimePick = true
-                    }
-                ) { Text("Pilih") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePick = false }) { Text("Batal") }
-            }
-        ) {
-            DatePicker(
-                state = pickerState,
-                title = {
-                    Text(
-                        "Tanggal transaksi",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = White,
-                        modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)
-                    )
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-
-    if (showTimePick) {
-        val timeState = rememberTimePickerState(
-            initialHour = dt.hour,
-            initialMinute = dt.minute,
-            is24Hour = true
-        )
+        var hourStr by remember { mutableStateOf("%02d".format(dt.hour)) }
+        var minStr by remember { mutableStateOf("%02d".format(dt.minute)) }
+        var timeErr by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { showTimePick = false },
+            onDismissRequest = { showDateTimePick = false },
+            title = {
+                Text(
+                    "Tanggal & Jam",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = White
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        dt = dt.withHour(timeState.hour)
-                            .withMinute(timeState.minute)
-                            .withSecond(0)
-                            .withNano(0)
+                        val h = hourStr.toIntOrNull()
+                        val m = minStr.toIntOrNull()
+                        if (h == null || m == null || h > 23 || m > 59) {
+                            timeErr = true
+                            return@TextButton
+                        }
+                        val d = pickerState.selectedDateMillis
+                            ?.let { it.toLocalDateUtc() }
+                            ?: dt.toLocalDate()
+                        dt = d.atTime(h, m)
                         error = null
-                        showTimePick = false
+                        showDateTimePick = false
                     }
-                ) { Text("Pilih") }
+                ) { Text("Simpan") }
             },
             dismissButton = {
-                TextButton(onClick = { showTimePick = false }) { Text("Batal") }
+                TextButton(onClick = { showDateTimePick = false }) { Text("Batal") }
             },
             text = {
-                TimePicker(
-                    state = timeState,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column {
+                    DatePicker(
+                        state = pickerState,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = hourStr,
+                            onValueChange = { v ->
+                                hourStr = v.filter { c -> c.isDigit() }.take(2)
+                                timeErr = false
+                            },
+                            label = { Text("Jam") },
+                            singleLine = true,
+                            isError = timeErr,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        OutlinedTextField(
+                            value = minStr,
+                            onValueChange = { v ->
+                                minStr = v.filter { c -> c.isDigit() }.take(2)
+                                timeErr = false
+                            },
+                            label = { Text("Menit") },
+                            singleLine = true,
+                            isError = timeErr,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         )
     }
