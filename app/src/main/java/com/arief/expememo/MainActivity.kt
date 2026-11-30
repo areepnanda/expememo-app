@@ -90,10 +90,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDialog
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -493,6 +496,7 @@ object Api {
         url: String,
         token: String,
         id: String,
+        date: String,
         category: String,
         subcategory: String,
         note: String,
@@ -502,6 +506,7 @@ object Api {
     ): String {
         val query = "action=update" +
             "&id=" + enc(id) +
+            "&date=" + enc(date) +
             "&category=" + enc(category) +
             "&subcategory=" + enc(subcategory) +
             "&note=" + enc(note) +
@@ -515,6 +520,7 @@ object Api {
         url: String,
         token: String,
         id: String,
+        date: String,
         category: String,
         account: String,
         note: String,
@@ -524,6 +530,7 @@ object Api {
     ): String {
         val query = "action=add" +
             "&id=" + enc(id) +
+            "&date=" + enc(date) +
             "&category=" + enc(category) +
             "&account=" + enc(account) +
             "&note=" + enc(note) +
@@ -1470,6 +1477,7 @@ fun App() {
                         url = cfg.url,
                         token = cfg.token,
                         id = updated.id,
+                        date = updated.dt.toString(),
                         category = updated.category,
                         subcategory = updated.subcategory,
                         note = updated.note,
@@ -1498,6 +1506,7 @@ fun App() {
                         url = cfg.url,
                         token = cfg.token,
                         id = t.id,
+                        date = t.dt.toString(),
                         category = t.category,
                         account = t.account,
                         note = t.note,
@@ -1740,7 +1749,7 @@ fun App() {
                 onAddTxn = {
                     newTxn = Txn(
                         id = "MANUAL-" + UUID.randomUUID().toString(),
-                        dt = LocalDateTime.now(),
+                        dt = LocalDateTime.now().withSecond(0).withNano(0),
                         account = "",
                         category = "",
                         icon = "",
@@ -4714,6 +4723,7 @@ fun ConvertCicilanDialog(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditTxnDialog(
     txn: Txn,
@@ -4725,6 +4735,9 @@ fun EditTxnDialog(
     onSave: suspend (Txn) -> String?,
     onSaved: (Txn) -> Unit
 ) {
+    var dt by remember(txn.id) { mutableStateOf(txn.dt) }
+    var showDatePick by remember(txn.id) { mutableStateOf(false) }
+    var showTimePick by remember(txn.id) { mutableStateOf(false) }
     var category by remember(txn.id) { mutableStateOf(txn.category) }
     var account by remember(txn.id) { mutableStateOf(txn.account) }
     var type by remember(txn.id) { mutableStateOf(txn.type.ifBlank { "Expense" }) }
@@ -4783,6 +4796,7 @@ fun EditTxnDialog(
                 saving = true
                 error = null
                 val updated = txn.copy(
+                    dt = dt.withSecond(0).withNano(0),
                     category = category.trim(),
                     account = account.trim(),
                     subcategory = txn.subcategory,
@@ -4808,6 +4822,29 @@ fun EditTxnDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
+                OutlinedTextField(
+                    value = dt.dayOfMonth.toString() + " " +
+                        MONTH_NAMES[dt.monthValue - 1] + " " + dt.year + " " + timeLabel(dt),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Tanggal & Jam", fontSize = 12.sp, color = GrayText) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 13.sp, color = White),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showDatePick = true },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                IconCalendar,
+                                contentDescription = "Pilih tanggal dan jam",
+                                tint = GrayText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 if (accounts.isNotEmpty()) {
                     OutlinedTextField(
                         value = account,
@@ -5087,6 +5124,81 @@ fun EditTxnDialog(
             ) { Text("Batal") }
         }
     )
+
+    if (showDatePick) {
+        val today = LocalDate.now()
+        val minDate = today.minusYears(3)
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = dt.toLocalDate().toUtcMillis(),
+            initialDisplayedMonthMillis = dt.toLocalDate().toUtcMillis(),
+            yearRange = IntRange(minDate.year, today.year + 2),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                    utcTimeMillis >= minDate.toUtcMillis()
+            }
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePick = false },
+            confirmButton = {
+                TextButton(
+                    enabled = pickerState.selectedDateMillis != null,
+                    onClick = {
+                        pickerState.selectedDateMillis?.let {
+                            dt = dt.copy(date = it.toLocalDateUtc())
+                            error = null
+                        }
+                        showDatePick = false
+                        showTimePick = true
+                    }
+                ) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePick = false }) { Text("Batal") }
+            }
+        ) {
+            DatePicker(
+                state = pickerState,
+                title = {
+                    Text(
+                        "Tanggal transaksi",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = White,
+                        modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    if (showTimePick) {
+        val timeState = rememberTimePickerState(
+            initialHour = dt.hour,
+            initialMinute = dt.minute,
+            is24Hour = true
+        )
+        TimePickerDialog(
+            onDismissRequest = { showTimePick = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        dt = dt.copy(hour = timeState.hour, minute = timeState.minute, second = 0, nano = 0)
+                        error = null
+                        showTimePick = false
+                    }
+                ) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePick = false }) { Text("Batal") }
+            }
+        ) {
+            TimePicker(
+                state = timeState,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
 }
 
 @Composable
