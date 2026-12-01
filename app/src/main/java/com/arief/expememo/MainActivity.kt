@@ -116,9 +116,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.LocalIndication
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -1023,7 +1028,7 @@ fun CompactTopBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .heightIn(min = 48.dp)
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val step = 8.dp.toPx()
@@ -1042,7 +1047,8 @@ fun CompactTopBar(
             }
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .padding(start = if (onBack != null || onMenu != null) 4.dp else 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1082,9 +1088,7 @@ fun CompactTopBar(
 fun CompactBottomBar(tab: Int, onTabChange: (Int) -> Unit) {
     Surface(color = DarkSurface) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
             BottomBarItem(IconReceipt, "Transaksi", tab == 0) { onTabChange(0) }
             BottomBarItem(IconBarChart, "Statistik", tab == 1) { onTabChange(1) }
@@ -1101,11 +1105,17 @@ fun RowScope.BottomBarItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+
     Column(
         modifier = Modifier
             .weight(1f)
-            .fillMaxHeight()
-            .clickable(onClick = onClick),
+            .heightIn(min = 60.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -1553,19 +1563,27 @@ fun App() {
             }
         }
 
-    val shown = rows
-        ?.filter {
-            val d = it.dt.toLocalDate()
-            when (sel) {
-                is PeriodSelection.All -> true
-                is PeriodSelection.Monthly ->
-                    !d.isBefore(sel.start) && d.isBefore(sel.start.plusMonths(1))
-                is PeriodSelection.Custom ->
-                    !d.isBefore(sel.start) && !d.isAfter(sel.end)
+    val shown = remember(rows, sel) {
+        rows
+            ?.filter {
+                val d = it.dt.toLocalDate()
+                when (sel) {
+                    is PeriodSelection.All -> true
+                    is PeriodSelection.Monthly ->
+                        !d.isBefore(sel.start) && d.isBefore(sel.start.plusMonths(1))
+                    is PeriodSelection.Custom ->
+                        !d.isBefore(sel.start) && !d.isAfter(sel.end)
+                }
             }
+            ?.sortedByDescending { it.dt }
+            ?: emptyList()
+    }
+    val categoryStat = remember(shown, selectedCategory) {
+        selectedCategory?.let { target ->
+            categoryStats(shown).firstOrNull { it.name == target }
+                ?: CategoryStat(target, "", 0.0, 0, emptyList())
         }
-        ?.sortedByDescending { it.dt }
-        ?: emptyList()
+    }
 
     if (locked) {
         LockScreen(onUnlocked = { locked = false })
@@ -1625,8 +1643,7 @@ fun App() {
         )
     } else if (selectedCategory != null) {
         CategoryScreen(
-            stat = categoryStats(shown).firstOrNull { it.name == selectedCategory }
-                ?: CategoryStat(selectedCategory ?: "", "", 0.0, 0, emptyList()),
+            stat = categoryStat ?: CategoryStat(selectedCategory ?: "", "", 0.0, 0, emptyList()),
             listState = catListState,
             onBack = { selectedCategory = null },
             onOpenTxn = { detail = it },
@@ -2081,7 +2098,7 @@ fun MainScreen(
     masterCategories: List<CategoryDef>? = null,
     plans: List<CicilanPlan>? = null
 ) {
-    val stats = categoryStats(shown)
+    val stats = remember(shown) { categoryStats(shown) }
 
     Scaffold(
         containerColor = DarkBg,
@@ -2096,7 +2113,7 @@ fun MainScreen(
                             if (selectedPeriod != PeriodSelection.All) {
                                 IconButton(
                                     onClick = { onShiftPeriod(-1) },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         Icons.Filled.KeyboardArrowLeft,
@@ -2131,7 +2148,7 @@ fun MainScreen(
                             if (selectedPeriod != PeriodSelection.All) {
                                 IconButton(
                                     onClick = { onShiftPeriod(1) },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         Icons.Filled.KeyboardArrowRight,
@@ -2331,17 +2348,21 @@ fun TransactionTab(
         }
     }
 
-    val filtered = shown.filter { t ->
-        (searchQuery.isBlank() || t.note.contains(searchQuery, ignoreCase = true)) &&
-            (bankFilter == null || t.account == bankFilter) &&
-            (categoryFilter == null || t.category == categoryFilter)
-    }
-    val totalExpense = filtered.sumOf { it.amount }
-    val dateGroups = filtered
-        .groupBy { it.dt.toLocalDate() }
-        .map { (_, items) ->
-            DateGroup(dayHeaderLabel(items.first().dt), items)
+    val filtered = remember(shown, searchQuery, bankFilter, categoryFilter) {
+        shown.filter { t ->
+            (searchQuery.isBlank() || t.note.contains(searchQuery, ignoreCase = true)) &&
+                (bankFilter == null || t.account == bankFilter) &&
+                (categoryFilter == null || t.category == categoryFilter)
         }
+    }
+    val totalExpense = remember(filtered) { filtered.sumOf { it.amount } }
+    val dateGroups = remember(filtered) {
+        filtered
+            .groupBy { it.dt.toLocalDate() }
+            .map { (_, items) ->
+                DateGroup(dayHeaderLabel(items.first().dt), items)
+            }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
@@ -2516,7 +2537,7 @@ fun TransactionTab(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(bottom = 88.dp)
                     ) {
-                        items(dateGroups) { group ->
+                        items(dateGroups, key = { it.label }) { group ->
                             DateGroupCard(group) { onOpenTxn(it) }
                         }
                     }
@@ -2769,7 +2790,7 @@ fun CicilanTab(
                             }
                         }
                     }
-                    items(plans) { plan ->
+                    items(plans, key = { it.id }) { plan ->
                         CicilanCard(
                             plan = plan,
                             icon = iconOf[plan.category.uppercase()] ?: "",
@@ -3466,11 +3487,13 @@ fun CategoryScreen(
     onShiftPeriod: (Int) -> Unit,
     periodShiftDir: Int
 ) {
-    val dateGroups = stat.txs
-        .groupBy { it.dt.toLocalDate() }
-        .map { (date, items) ->
-            DateGroup(dayHeaderLabel(items.first().dt), items)
-        }
+    val dateGroups = remember(stat.txs) {
+        stat.txs
+            .groupBy { it.dt.toLocalDate() }
+            .map { (date, items) ->
+                DateGroup(dayHeaderLabel(items.first().dt), items)
+            }
+    }
 
     LaunchedEffect(periodLabel) {
         if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
@@ -3527,7 +3550,7 @@ fun CategoryScreen(
                 ) {
                     IconButton(
                         onClick = { onShiftPeriod(-1) },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Filled.KeyboardArrowLeft,
@@ -3546,7 +3569,7 @@ fun CategoryScreen(
                     )
                     IconButton(
                         onClick = { onShiftPeriod(1) },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Filled.KeyboardArrowRight,
@@ -3618,7 +3641,7 @@ fun CategoryScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    items(dateGroups) { group ->
+                    items(dateGroups, key = { it.label }) { group ->
                         DateGroupCard(group) { onOpenTxn(it) }
                     }
                 }
@@ -3885,7 +3908,7 @@ fun CategoryDefRow(
                         closeRow()
                         menuOpen = true
                     },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Filled.MoreVert,
@@ -3910,6 +3933,22 @@ fun CategoryDefRow(
                         onClick = {
                             menuOpen = false
                             onEdit()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Hapus", fontSize = 13.sp, color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        onClick = {
+                            closeRow()
+                            menuOpen = false
+                            onDelete()
                         }
                     )
                 }
@@ -4060,7 +4099,7 @@ fun CategoryEditDialog(
                                         )
                                         IconButton(
                                             onClick = { removeKeyword(index) },
-                                            modifier = Modifier.size(44.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 Icons.Filled.Close,
@@ -4093,7 +4132,7 @@ fun CategoryEditDialog(
                         )
                         IconButton(
                             onClick = { addKeywords(kwInput) },
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 Icons.Filled.Add,
@@ -4125,7 +4164,7 @@ fun CategoryEditDialog(
             ) {
                 Text(
                     if (saving) "Menyimpan…" else "Simpan",
-                    color = RedPrimary
+                    color = RedAmount
                 )
             }
         },
@@ -4159,7 +4198,7 @@ fun CategoryEditDialog(
                         doSave(original.name)
                     }
                 ) {
-                    Text("Ya, perbarui", color = RedPrimary)
+                    Text("Ya, perbarui", color = RedAmount)
                 }
             },
             dismissButton = {
@@ -4349,7 +4388,7 @@ fun LockScreen(onUnlocked: () -> Unit) {
                             usePin = false
                         }
                     ) {
-                        Text("Gunakan sidik jari", fontSize = 13.sp, color = RedPrimary)
+                        Text("Gunakan sidik jari", fontSize = 13.sp, color = RedAmount)
                     }
                 }
             } else {
@@ -4400,16 +4439,22 @@ fun PinEntryPad(pinLength: Int, onUnlocked: () -> Unit, onError: (String) -> Uni
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.padding(top = 16.dp)
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.semantics {
+                contentDescription = "PIN telah diisi ${entered.length} dari $pinLength digit"
+                liveRegion = LiveRegionMode.Polite
+            },
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             repeat(pinLength) { i ->
                 val filled = i < entered.length
                 Box(
                     modifier = Modifier
                         .size(12.dp)
-                        .background(if (filled) RedPrimary else Color.Transparent, CircleShape)
+                        .background(if (filled) RedAmount else Color.Transparent, CircleShape)
                         .border(
                             1.5.dp,
-                            if (filled) RedPrimary else GrayText,
+                            if (filled) RedAmount else GrayText,
                             CircleShape
                         )
                 )
@@ -4668,7 +4713,7 @@ fun ConvertCicilanDialog(
                     trailingIcon = {
                         IconButton(
                             onClick = { showDatePicker = true },
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 IconCalendar,
@@ -4730,7 +4775,7 @@ fun ConvertCicilanDialog(
             ) {
                 Text(
                     if (saving) "Menyimpan…" else "Ubah",
-                    color = RedPrimary
+                    color = RedAmount
                 )
             }
         },
@@ -4856,7 +4901,7 @@ fun EditTxnDialog(
         when {
             saving -> return
             category.isBlank() -> error = "Kategori wajib diisi"
-            type.isBlank() -> error = "Type wajib diisi"
+            type.isBlank() -> error = "Tipe wajib diisi"
             amount == null || amount <= 0 -> error = "Nominal tidak valid"
             else -> {
                 saving = true
@@ -4889,96 +4934,6 @@ fun EditTxnDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
                 OutlinedTextField(
-                    value = dt.dayOfMonth.toString() + " " +
-                        MONTH_NAMES[dt.monthValue - 1] + " " + dt.year + " " + timeLabel(dt),
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Tanggal & Jam", fontSize = 12.sp, color = GrayText) },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 13.sp, color = White),
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { showDateTimePick = true },
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Icon(
-                                IconCalendar,
-                                contentDescription = "Pilih tanggal dan jam",
-                                tint = GrayText,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (accounts.isNotEmpty()) {
-                    OutlinedTextField(
-                        value = account,
-                        onValueChange = {
-                            account = it
-                            error = null
-                        },
-                        label = { Text("Bank / Akun", fontSize = 12.sp, color = GrayText) },
-                        singleLine = true,
-                        textStyle = TextStyle(fontSize = 13.sp, color = White),
-                        interactionSource = bankFieldInteraction,
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { bankOpen = !bankOpen },
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.ArrowDropDown,
-                                    contentDescription = "Pilih bank",
-                                    tint = GrayText,
-                                    modifier = Modifier.rotate(if (bankOpen) 180f else 0f)
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (bankOpen) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = DarkSurface,
-                            border = BorderStroke(1.dp, CardBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                        ) {
-                            LazyColumn {
-                                items(accounts) { b ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                account = b
-                                                bankOpen = false
-                                                error = null
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                                    ) {
-                                        LetterAvatar(
-                                            b.trim().take(1).uppercase(),
-                                            size = 24.dp,
-                                            fontSize = 12.sp
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            b,
-                                            fontSize = 13.sp,
-                                            color = White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                OutlinedTextField(
                     value = category,
                     onValueChange = {
                         category = it
@@ -4996,7 +4951,7 @@ fun EditTxnDialog(
                                     catOpen = !catOpen
                                     catQuery = null
                                 },
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     Icons.Filled.ArrowDropDown,
@@ -5019,7 +4974,7 @@ fun EditTxnDialog(
                             .heightIn(max = 220.dp)
                     ) {
                         LazyColumn {
-                            items(catOptions) { (name, ic) ->
+                            items(catOptions, key = { it.first }) { (name, ic) ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
@@ -5055,17 +5010,6 @@ fun EditTxnDialog(
                     }
                 }
                 OutlinedTextField(
-                    value = note,
-                    onValueChange = {
-                        note = it
-                        error = null
-                    },
-                    label = { Text("Catatan", fontSize = 12.sp, color = GrayText) },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 13.sp, color = White),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
                     value = amountStr,
                     onValueChange = {
                         if (it.length <= 15 && it.all { ch -> ch.isDigit() }) {
@@ -5076,9 +5020,120 @@ fun EditTxnDialog(
                     label = { Text("Nominal (Rp)", fontSize = 12.sp, color = GrayText) },
                     singleLine = true,
                     textStyle = TextStyle(fontSize = 13.sp, color = White),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (!saving) submit() }
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = {
+                        note = it
+                        error = null
+                    },
+                    label = { Text("Catatan", fontSize = 12.sp, color = GrayText) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 13.sp, color = White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (!saving) submit() }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = dt.dayOfMonth.toString() + " " +
+                        MONTH_NAMES[dt.monthValue - 1] + " " + dt.year + " " + timeLabel(dt),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Tanggal & Jam", fontSize = 12.sp, color = GrayText) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 13.sp, color = White),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showDateTimePick = true },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                IconCalendar,
+                                contentDescription = "Pilih tanggal dan jam",
+                                tint = GrayText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (accounts.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = account,
+                        onValueChange = {
+                            account = it
+                            error = null
+                        },
+                        label = { Text("Bank / Akun", fontSize = 12.sp, color = GrayText) },
+                        singleLine = true,
+                        textStyle = TextStyle(fontSize = 13.sp, color = White),
+                        interactionSource = bankFieldInteraction,
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { bankOpen = !bankOpen },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.ArrowDropDown,
+                                    contentDescription = "Pilih bank",
+                                    tint = GrayText,
+                                    modifier = Modifier.rotate(if (bankOpen) 180f else 0f)
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (bankOpen) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = DarkSurface,
+                            border = BorderStroke(1.dp, CardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                        ) {
+                            LazyColumn {
+                                items(accounts, key = { it }) { b ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                account = b
+                                                bankOpen = false
+                                                error = null
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        LetterAvatar(
+                                            b.trim().take(1).uppercase(),
+                                            size = 24.dp,
+                                            fontSize = 12.sp
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            b,
+                                            fontSize = 13.sp,
+                                            color = White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = description,
                     onValueChange = {
@@ -5088,6 +5143,10 @@ fun EditTxnDialog(
                     label = { Text("Keterangan", fontSize = 12.sp, color = GrayText) },
                     singleLine = true,
                     textStyle = TextStyle(fontSize = 13.sp, color = White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (!saving) submit() }
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (typeOptions.isNotEmpty()) {
@@ -5098,18 +5157,18 @@ fun EditTxnDialog(
                             typeOpen = false
                             error = null
                         },
-                        label = { Text("Type", fontSize = 12.sp, color = GrayText) },
+                        label = { Text("Tipe", fontSize = 12.sp, color = GrayText) },
                         singleLine = true,
                         textStyle = TextStyle(fontSize = 13.sp, color = White),
                         interactionSource = typeFieldInteraction,
                         trailingIcon = {
                             IconButton(
                                 onClick = { typeOpen = !typeOpen },
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     Icons.Filled.ArrowDropDown,
-                                    contentDescription = "Pilih type",
+                                    contentDescription = "Pilih tipe",
                                     tint = GrayText,
                                     modifier = Modifier.rotate(if (typeOpen) 180f else 0f)
                                 )
@@ -5127,7 +5186,7 @@ fun EditTxnDialog(
                                 .heightIn(max = 220.dp)
                         ) {
                             LazyColumn {
-                                items(typeOptions) { t ->
+                                items(typeOptions, key = { it }) { t ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -5157,7 +5216,7 @@ fun EditTxnDialog(
                             type = it
                             error = null
                         },
-                        label = { Text("Type", fontSize = 12.sp, color = GrayText) },
+                        label = { Text("Tipe", fontSize = 12.sp, color = GrayText) },
                         singleLine = true,
                         textStyle = TextStyle(fontSize = 13.sp, color = White),
                         modifier = Modifier.fillMaxWidth()
@@ -5179,7 +5238,7 @@ fun EditTxnDialog(
             ) {
                 Text(
                     if (saving) "Menyimpan…" else "Simpan",
-                    color = RedPrimary
+                    color = RedAmount
                 )
             }
         },
@@ -5560,7 +5619,7 @@ fun PinSetupDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
                         else -> onSave(pin)
                     }
                 }
-            ) { Text("Simpan", color = RedPrimary) }
+            ) { Text("Simpan", color = RedAmount) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Batal") }
