@@ -4003,7 +4003,7 @@ fun CategoryEditDialog(
         scope.launch {
             val err = onSave(
                 old,
-                name.trim().uppercase(),
+                name.trim(),
                 icon.trim(),
                 keywords
             )
@@ -4020,7 +4020,7 @@ fun CategoryEditDialog(
         when {
             saving -> return
             name.trim().isEmpty() -> error = "Nama kategori wajib diisi"
-            editing && name.trim().uppercase() != original!!.name.uppercase() -> confirmRename = true
+            editing && name.trim() != original!!.name -> confirmRename = true
             else -> doSave(if (editing) original!!.name else null)
         }
     }
@@ -4185,7 +4185,7 @@ fun CategoryEditDialog(
             text = {
                 Text(
                     "Nama \"" + original.name + "\" diubah menjadi \"" +
-                        name.trim().uppercase() + "\". " +
+                        name.trim() + "\". " +
                         original.used + " transaksi lama akan diperbarui mengikuti nama baru.",
                     fontSize = 13.sp
                 )
